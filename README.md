@@ -44,6 +44,31 @@ Average: 2,071 ns ≈ 331 cycles per message, or about 483,000 messages per seco
 
 All 20 quotes and their checksum matched `model/quote.py`. Twenty samples is a small set: the synthetic book is deep enough that most messages don't move the best price. Messages that do move it take the slow path through the book (adding or removing a price level), which is why tick to quote averages about twice the all-message figure. The quote rule itself is a few comparisons.
 
+#### Real data: AAPL, Nasdaq, Dec 30 2019
+
+The same firmware on the first 11,000 AAPL messages of Nasdaq's Dec 30 2019 sample file (early pre-market). Board and golden model agreed on all 10,601 book updates and all 1,832 quotes, with no errors.
+
+| | Synthetic | Real AAPL |
+|---|---:|---:|
+| Avg per book message | 2,074 ns | 9,530 ns |
+| Tick to quote, p50 | 4,150 ns | 8,200 ns |
+| Tick to quote, avg | 4,428 ns | 13,771 ns |
+| Tick to quote, p99 | 11,150 ns | 68,494 ns |
+| Resting orders at end | 400 | 2,549 |
+
+Real data is about 5 times slower on average, with a much longer tail. Pre-market orders sit at many scattered prices, and the book keeps price levels in sorted arrays, so adding or removing a level shifts every level behind it (Replace does this twice and averages 49 µs). The order hash table is also 62% full instead of 10%, so lookups probe further.
+
+A full AAPL day does not fit at all. That day peaked at about 22,000 resting orders and 3,700 bid price levels; the board holds 4,096 orders and 512 levels per side in about 200 KB of usable RAM. Running the whole day filled the order table, inserts slowed to hundreds of microseconds, and the board fell behind and dropped input.
+
+These two results set the requirements for the FPGA order book in stage 3: constant-time level updates and a memory plan that does not need every order on chip.
+
+Reproduce (download the 3.4 GB file from https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/ into `data/` first):
+
+```bash
+python model/trim.py data/12302019.NASDAQ_ITCH50.gz data/aapl_open.bin --stock AAPL --max-out 11000
+python tools/stream.py --port /dev/cu.usbmodem21201 --file data/aapl_open.bin --locate 13
+```
+
 The board's final top of book and a checksum over all 9,925 book updates matched the Python golden model exactly. Replace is the slowest because it removes one order and adds another. Single maximums (up to about 51 µs, not shown) come from USB interrupts landing inside a timed message, so p99 is the better tail number. p50 and p99 are rounded up to the next 8-cycle (50 ns) histogram bin.
 
 Reproduce:
