@@ -9,7 +9,7 @@ Raw ITCH bytes go in. The parser decodes order messages and the book keeps the b
 | Stage | What | State |
 |---|---|---|
 | 1 | Python golden model and test vectors | Done |
-| 1b | ESP32-C3 software baseline in C, timed in CPU cycles ([esp32/](esp32/)) | Done: 2.1 µs average per message, matches golden model |
+| 1b | ESP32-C3 software baseline in C, timed in CPU cycles ([esp32/](esp32/)) | Done: 2.1 µs average per message, 4.4 µs tick to quote, matches golden model |
 | 2 | Parser RTL (byte stream to decoded order events) ([rtl/itch_parser.sv](rtl/itch_parser.sv)) | Done in simulation: matches golden model, 2 cycles from last byte to event |
 | 3 | Order book RTL (block RAM, best bid/ask) | Next |
 | 4 | Board bring-up: UART feed into the Basys 3 | Planned |
@@ -33,6 +33,16 @@ Decode plus order book update, per message, on an ESP32-C3 (single-core RISC-V, 
 | **All book messages** | **19,997** | | | | **2,071** |
 
 Average: 2,071 ns ≈ 331 cycles per message, or about 483,000 messages per second.
+
+#### Tick to quote
+
+`esp32/src/quote.c` adds a simple quoting rule on top of the book: join the best bid and ask, or improve each side by one cent when the spread is 3 cents or wider. It is a latency demo, not a trading strategy. For each message that changes our quote, the board times decode, book update and the new quote together.
+
+| | Count | Min (ns) | p50 (ns) | p99 (ns) | Avg (ns) |
+|---|---:|---:|---:|---:|---:|
+| Q Tick to quote | 20 | 2,844 | 4,150 | 11,150 | 4,428 |
+
+All 20 quotes and their checksum matched `model/quote.py`. Twenty samples is a small set: the synthetic book is deep enough that most messages don't move the best price. Messages that do move it take the slow path through the book (adding or removing a price level), which is why tick to quote averages about twice the all-message figure. The quote rule itself is a few comparisons.
 
 The board's final top of book and a checksum over all 9,925 book updates matched the Python golden model exactly. Replace is the slowest because it removes one order and adds another. Single maximums (up to about 51 µs, not shown) come from USB interrupts landing inside a timed message, so p99 is the better tail number. p50 and p99 are rounded up to the next 8-cycle (50 ns) histogram bin.
 

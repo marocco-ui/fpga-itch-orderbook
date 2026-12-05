@@ -27,3 +27,6 @@ vivado/
 .pio/
 esp32/sdkconfig.*
 esp32/.vscode/
+
+# Python virtual environment
+.venv/
