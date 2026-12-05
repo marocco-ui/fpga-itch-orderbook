@@ -10,8 +10,8 @@ Raw ITCH bytes go in. The parser decodes order messages and the book keeps the b
 |---|---|---|
 | 1 | Python golden model and test vectors | Done |
 | 1b | ESP32-C3 software baseline in C, timed in CPU cycles ([esp32/](esp32/)) | Done: 2.1 µs average per message, matches golden model |
-| 2 | Parser RTL (byte stream to decoded order events) | Next |
-| 3 | Order book RTL (block RAM, best bid/ask) | Planned |
+| 2 | Parser RTL (byte stream to decoded order events) ([rtl/itch_parser.sv](rtl/itch_parser.sv)) | Done in simulation: matches golden model, 2 cycles from last byte to event |
+| 3 | Order book RTL (block RAM, best bid/ask) | Next |
 | 4 | Board bring-up: UART feed into the Basys 3 | Planned |
 | 5 | Latency numbers and write-up | Planned |
 
@@ -43,9 +43,29 @@ python model/gen.py --out data/synth.bin --count 20000 --seed 1
 python tools/stream.py --port COM3 --file data/synth.bin --locate 1
 ```
 
-### FPGA
+### FPGA parser (simulation)
 
-Coming next: the same messages through a SystemVerilog parser and order book on the Basys 3, checked against the same golden model.
+`rtl/itch_parser.sv` takes one byte per clock and emits a decoded event for each book message. In Icarus Verilog it matches all 19,997 book messages in the 20,000-message synthetic stream, including runs where the input randomly pauses 30% of the time. Non-book types, including ones longer than the parser's 40-byte buffer and unknown ones, are skipped by their length prefix.
+
+| | Value |
+|---|---|
+| Throughput | 1 byte per clock (100 MB/s at the Basys 3's 100 MHz) |
+| Latency | 2 clocks (20 ns) from a message's last byte to its event |
+
+This is decode only. The ESP32-C3's 2,071 ns covers decode plus the book update, so the fair comparison waits for stage 3. These are simulation numbers; timing and resource use on the Artix-7 come from Vivado in stage 4.
+
+Reproduce:
+
+```bash
+python3 model/gen.py --out data/synth.bin --count 20000 --seed 1
+python3 model/golden.py data/synth.bin tb/vectors --locate 1
+iverilog -g2012 -o sim_parser tb/tb_itch_parser.sv rtl/itch_parser.sv
+vvp -n sim_parser                 # +GAPS=30 to pause the input randomly
+```
+
+### FPGA order book
+
+Coming next: the order book in SystemVerilog, fed by the parser and checked against `book.csv`.
 
 ## Layout
 
