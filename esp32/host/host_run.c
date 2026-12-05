@@ -5,7 +5,7 @@
  * lines the firmware prints, so tests/test_c_model.py can compare them
  * against the Python golden model.
  *
- * Build:  cc -O2 -I../src ../src/itch.c ../src/book.c host_run.c -o host_run
+ * Build:  cc -O2 -I../src ../src/itch.c ../src/book.c ../src/quote.c host_run.c -o host_run
  * Run:    ./host_run ../../data/synth.bin 1
  */
 #include <stdio.h>
@@ -13,8 +13,10 @@
 
 #include "book.h"
 #include "itch.h"
+#include "quote.h"
 
 static book_t book;
+static quote_t quote;
 
 int main(int argc, char **argv) {
     if (argc < 3) {
@@ -27,6 +29,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     book_init(&book, (uint16_t)atoi(argv[2]));
+    quote_init(&quote);
+    uint32_t qcheck = BOOK_CHECK_INIT, quotes = 0;
 
     uint8_t buf[64];
     uint8_t hdr[2];
@@ -50,8 +54,13 @@ int main(int argc, char **argv) {
 
         int a = book_apply(&book, &m);
         if (a == BOOK_CHANGED) {
-            check = book_check_update(check, book_top(&book));
+            book_top_t top = book_top(&book);
+            check = book_check_update(check, top);
             updates++;
+            if (quote_update(&quote, top)) {
+                qcheck = quote_check_update(qcheck, quote);
+                quotes++;
+            }
         } else if (a < 0) {
             errors++;
         }
@@ -62,6 +71,8 @@ int main(int argc, char **argv) {
     printf("MSGS %u\n", msgs);
     printf("TOP %u %u %u %u\n", t.bid_px, t.bid_qty, t.ask_px, t.ask_qty);
     printf("CHECK %08x %u\n", check, updates);
+    printf("QUOTE %u %u\n", quote.bid_px, quote.ask_px);
+    printf("QCHECK %08x %u\n", qcheck, quotes);
     printf("ORDERS %u\n", book.n_orders);
     printf("ERR %u\n", errors);
     return errors ? 1 : 0;

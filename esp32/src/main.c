@@ -6,6 +6,11 @@
  * book update with the CPU cycle counter (160 MHz, 6.25 ns per cycle)
  * and keeps a per-type histogram. Transport time is not included.
  *
+ * When the tracked stock's book changes, the quoting layer (quote.c)
+ * recomputes our bid and ask. Messages that change the quote are also
+ * timed from the start of decode to the new quote ("tick to quote") and
+ * reported as STAT Q.
+ *
  * Control frames (2-byte big-endian length field):
  *   0xFFFF + locate(2)  START: reset book and stats, track this locate
  *   0x0000              END:   print the report, then wait for START
@@ -39,6 +44,7 @@
 
 #include "book.h"
 #include "itch.h"
+#include "quote.h"
 
 #define RX_BUF      4096
 #define MAX_MSG     64
@@ -55,7 +61,10 @@ typedef struct {
 } stat_t;
 
 static book_t   book;
+static quote_t  quote;
 static stat_t   stats[N_TYPES];
+static stat_t   qstat;                 /* tick to quote */
+static uint32_t qcheck, n_quotes;
 static uint32_t n_msgs, n_other, n_errors, peak_orders, check, n_updates;
 static uint32_t timer_overhead;
 
@@ -142,7 +151,11 @@ static uint32_t measure_overhead(void) {
 
 static void reset_run(uint16_t locate) {
     book_init(&book, locate);
+    quote_init(&quote);
     memset(stats, 0, sizeof(stats));
+    memset(&qstat, 0, sizeof(qstat));
+    qcheck = BOOK_CHECK_INIT;
+    n_quotes = 0;
     n_msgs = n_other = n_errors = peak_orders = n_updates = 0;
     check = BOOK_CHECK_INIT;
     out("READY locate=%u order_cap=%u\n", locate, (unsigned)BOOK_ORDER_CAP);
@@ -163,6 +176,13 @@ static void report(void) {
                TYPES[i], s->count, s->min, stat_pct(s, 50), stat_pct(s, 99),
                s->max, s->sum);
     }
+    if (qstat.count)
+        out("STAT Q %" PRIu32 " min %" PRIu32 " p50 %" PRIu32 " p99 %" PRIu32
+               " max %" PRIu32 " sum %" PRIu64 "\n",
+               qstat.count, qstat.min, stat_pct(&qstat, 50), stat_pct(&qstat, 99),
+               qstat.max, qstat.sum);
+    out("QUOTE %" PRIu32 " %" PRIu32 "\n", quote.bid_px, quote.ask_px);
+    out("QCHECK %08" PRIx32 " %" PRIu32 "\n", qcheck, n_quotes);
     out("TOP %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32 "\n",
            t.bid_px, t.bid_qty, t.ask_px, t.ask_qty);
     out("CHECK %08" PRIx32 " %" PRIu32 "\n", check, n_updates);
@@ -181,6 +201,13 @@ static void handle_message(const uint8_t *buf, uint16_t len) {
     int r = itch_decode(buf, len, &m);
     int a = (r == 1) ? book_apply(&book, &m) : BOOK_IGNORED;
     uint32_t t1 = esp_cpu_get_cycle_count();
+    book_top_t top = { 0, 0, 0, 0 };
+    int qc = 0;
+    if (a == BOOK_CHANGED) {
+        top = book_top(&book);
+        qc = quote_update(&quote, top);
+    }
+    uint32_t t2 = esp_cpu_get_cycle_count();
 
     if (r < 0) { n_errors++; return; }
     if (r == 0) { n_other++; return; }
@@ -190,8 +217,16 @@ static void handle_message(const uint8_t *buf, uint16_t len) {
     int ti = type_index(m.type);
     if (ti >= 0) stat_add(&stats[ti], cyc);
 
+    if (qc) {
+        uint32_t qcyc = t2 - t0;
+        qcyc = (qcyc > timer_overhead) ? qcyc - timer_overhead : 0;
+        stat_add(&qstat, qcyc);
+        qcheck = quote_check_update(qcheck, quote);
+        n_quotes++;
+    }
+
     if (a == BOOK_CHANGED) {
-        check = book_check_update(check, book_top(&book));
+        check = book_check_update(check, top);
         n_updates++;
         if (book.n_orders > peak_orders) peak_orders = book.n_orders;
     } else if (a < 0) {

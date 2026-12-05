@@ -33,7 +33,7 @@ except ImportError:
 NAMES = {
     "A": "Add Order", "F": "Add Order (MPID)", "E": "Order Executed",
     "C": "Executed w/ Price", "X": "Order Cancel", "D": "Order Delete",
-    "U": "Order Replace",
+    "U": "Order Replace", "Q": "Tick to quote",
 }
 
 
@@ -139,6 +139,8 @@ def main() -> None:
     print(f"{'type':<22}{'count':>8}{'min':>9}{'p50':>9}{'p99':>9}{'max':>10}{'avg':>9}   (ns)")
     total_n, total_sum = 0, 0
     for t, st in rep["STAT"].items():
+        if t == "Q":
+            continue
         avg = st["sum"] / st["count"]
         total_n += st["count"]
         total_sum += st["sum"]
@@ -150,6 +152,12 @@ def main() -> None:
         print(f"{'all book messages':<22}{total_n:>8,}{'':>45}{avg_ns:>9.0f}")
         if avg_ns > 0:
             print(f"\nAverage {avg_ns:,.0f} ns per message, about {1e9 / avg_ns:,.0f} messages per second.")
+    q = rep["STAT"].get("Q")
+    if q:
+        print(f"\nTick to quote (decode + book + new quote), only messages that moved the quote:")
+        print(f"{'Q ' + NAMES['Q']:<22}{q['count']:>8,}"
+              f"{q['min'] * ns:>9.0f}{q['p50'] * ns:>9.0f}{q['p99'] * ns:>9.0f}"
+              f"{q['max'] * ns:>10.0f}{q['sum'] / q['count'] * ns:>9.0f}")
     print("p50/p99 are rounded up to the next 8-cycle histogram bin (50 ns).")
 
     # Correctness check against the golden model
@@ -157,12 +165,17 @@ def main() -> None:
     t = e.top
     want_top = f"{t.bid_px} {t.bid_qty} {t.ask_px} {t.ask_qty}"
     want_chk = f"{e.check:08x} {e.updates}"
+    want_q = f"{e.quote[0]} {e.quote[1]}"
+    want_qchk = f"{e.qcheck:08x} {e.quotes}"
     ok = (rep.get("TOP") == want_top and rep.get("CHECK") == want_chk
+          and rep.get("QUOTE") == want_q and rep.get("QCHECK") == want_qchk
           and rep.get("ERR") == "0" and rep.get("MSGS") == str(e.msgs))
     print(f"\nboard  TOP {rep.get('TOP')}  CHECK {rep.get('CHECK')}  ERR {rep.get('ERR')}")
     print(f"model  TOP {want_top}  CHECK {want_chk}")
+    print(f"board  QUOTE {rep.get('QUOTE')}  QCHECK {rep.get('QCHECK')}")
+    print(f"model  QUOTE {want_q}  QCHECK {want_qchk}")
     print(f"orders resting {rep.get('ORDERS')}")
-    print("MATCH: the board's book agrees with the golden model on every update." if ok
+    print("MATCH: the board's book and quotes agree with the golden model on every update." if ok
           else "MISMATCH: compare the lines above.")
     sys.exit(0 if ok else 1)
 

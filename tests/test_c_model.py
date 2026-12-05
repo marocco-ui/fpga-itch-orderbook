@@ -27,7 +27,7 @@ def host_bin(tmp_path_factory):
     # Small tables so the tests also exercise hash collisions and wraparound.
     cmd = [CC, "-O2", "-Wall", "-Wextra", "-Werror", "-DBOOK_ORDER_BITS=9",
            "-I", SRC, os.path.join(SRC, "itch.c"), os.path.join(SRC, "book.c"),
-           HOST, "-o", str(out)]
+           os.path.join(SRC, "quote.c"), HOST, "-o", str(out)]
     subprocess.run(cmd, check=True)
     return str(out)
 
@@ -56,3 +56,6 @@ def test_matches_golden(tmp_path, host_bin, seed, count, stocks):
         t = e.top
         assert got["TOP"] == f"{t.bid_px} {t.bid_qty} {t.ask_px} {t.ask_qty}"
         assert got["CHECK"] == f"{e.check:08x} {e.updates}"
+        assert got["QUOTE"] == f"{e.quote[0]} {e.quote[1]}"
+        assert got["QCHECK"] == f"{e.qcheck:08x} {e.quotes}"
+        assert e.quotes > 0
